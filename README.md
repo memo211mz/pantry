@@ -2,6 +2,8 @@
 
 **Know what you have, use it before it expires, and shop for what you actually need.**
 
+[Open the live Pantry demo](https://pantry-murex-rho.vercel.app/)
+
 Pantry is a lightweight kitchen inventory web app built with Python and Flask. It brings inventory, expiration reminders, and a shopping list together in a responsive interface.
 
 ## Features
@@ -33,7 +35,7 @@ Local data is stored in `instance/pantry.sqlite3` and is not committed to Git. T
 
 ## Deploy with Vercel
 
-The source supports an optional hosted PostgreSQL mode. A live deployment is **not yet verified**; the database and environment configuration must be completed first.
+The source supports an optional hosted PostgreSQL mode. The live Pantry demo is deployed with Neon PostgreSQL and was tested using fictional items. Follow these steps for your own deployment.
 
 1. Create a dedicated PostgreSQL database and execute [schema.sql](schema.sql) against it.
 2. Import this repository into Vercel using its Flask framework support. The application entry point is `app.py`.
@@ -67,7 +69,7 @@ test_hosted.py    Hosted session-isolation tests
 .\.venv\Scripts\python.exe -m unittest -v
 ```
 
-Six local tests passed during hosting preparation, covering the item form, inventory operations, and browser-session isolation. Real PostgreSQL and Vercel acceptance testing remain pending.
+Seven local tests passed, including the Neon pooled-connection regression test. Live Vercel and Neon acceptance checks passed for adding, editing, restocking, exporting, deleting, CSRF protection, and cross-session isolation. The fictional QA item was removed after testing.
 
 ## Development
 
