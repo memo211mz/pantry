@@ -93,11 +93,16 @@ class PostgresConnection:
         import psycopg
         from psycopg.rows import dict_row
         self.connection = psycopg.connect(
-            dsn, row_factory=dict_row, connect_timeout=5, sslmode="require",
-            options="-c statement_timeout=5000"
+            dsn, row_factory=dict_row, connect_timeout=5, sslmode="require"
         )
+        self._needs_timeout = True
 
     def execute(self, sql, params=()):
+        # Neon transaction pooling rejects statement_timeout in startup options.
+        # SET LOCAL applies the same limit to each transaction, not the pool.
+        if self._needs_timeout:
+            self.connection.execute("SET LOCAL statement_timeout = '5s'")
+            self._needs_timeout = False
         if isinstance(params, dict):
             sql = re.sub(r":([A-Za-z_][A-Za-z_0-9]*)", r"%(\1)s", sql)
         else:
@@ -106,6 +111,7 @@ class PostgresConnection:
 
     def commit(self):
         self.connection.commit()
+        self._needs_timeout = True
 
     def close(self):
         self.connection.close()

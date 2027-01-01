@@ -57,5 +57,38 @@ class HostedScopeTests(unittest.TestCase):
         self.assertNotIn(b"Fictional oats",self.a.get("/export").data)
         self.assertIn("no-store", self.b.get("/").headers["Cache-Control"])
 
+class PostgresPoolTests(unittest.TestCase):
+    def test_timeout_is_transaction_local_and_renewed_after_commit(self):
+        import sys
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch, call
+        from app import PostgresConnection
+
+        raw = Mock()
+        connect = Mock(return_value=raw)
+        rows = SimpleNamespace(dict_row=object())
+        with patch.dict(sys.modules, {
+            "psycopg": SimpleNamespace(connect=connect),
+            "psycopg.rows": rows,
+        }):
+            db = PostgresConnection("postgresql://fictional.invalid/pantry")
+        connect.assert_called_once_with(
+            "postgresql://fictional.invalid/pantry", row_factory=rows.dict_row,
+            connect_timeout=5, sslmode="require"
+        )
+        db.execute("SELECT * FROM items WHERE id = ?", (1,))
+        db.execute("SELECT * FROM items WHERE owner_id = :owner_id", {"owner_id": "test"})
+        db.commit()
+        db.execute("SELECT 1")
+        self.assertEqual(raw.execute.call_args_list, [
+            call("SET LOCAL statement_timeout = '5s'"),
+            call("SELECT * FROM items WHERE id = %s", (1,)),
+            call("SELECT * FROM items WHERE owner_id = %(owner_id)s", {"owner_id": "test"}),
+            call("SET LOCAL statement_timeout = '5s'"),
+            call("SELECT 1", ()),
+        ])
+        raw.commit.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()
