@@ -27,6 +27,21 @@ class HostedScopeTests(unittest.TestCase):
             "name":"Fictional oats", "quantity":"1", "minimum_quantity":"3",
             "unit":"pcs", "category":"Grains", "location":"Pantry"})
 
+    def test_original_flask_session_cookie_preserves_inventory(self):
+        # v1 used Flask's default cookie name; a browser upgrading must keep it.
+        from flask import Flask
+        original = Flask("pantry_v1")
+        original.config.update(SECRET_KEY=self.app.secret_key)
+        self.assertEqual(self.app.config["SESSION_COOKIE_NAME"], original.config["SESSION_COOKIE_NAME"])
+        self.assertEqual(self.add(self.a).status_code, 302)
+        with self.a.session_transaction() as old:
+            original_session = dict(old)
+        token = original.session_interface.get_signing_serializer(original).dumps(original_session)
+        returning = self.app.test_client()
+        returning.set_cookie("session", token)
+        self.assertIn(b"Fictional oats", returning.get("/").data)
+        self.assertNotIn(b"Fictional oats", self.b.get("/").data)
+
     def test_forms_render_and_csrf(self):
         self.assertEqual(self.a.get("/items/new").status_code, 200)
         self.assertIn(b'name="csrf_token"', self.a.get("/items/new").data)

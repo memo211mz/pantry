@@ -2,6 +2,8 @@
 
 An independent, AI-assisted release candidate built from Karam Mzayek's original Pantry application and the verified Vercel-ready revision. It keeps the familiar Flask and SQLite/PostgreSQL architecture and adds a polished, practical daily workflow.
 
+[Open the live Pantry demo](https://pantry-murex-rho.vercel.app/)
+
 ## What changed
 
 - **Inventory:** accessible responsive sidebar/dashboard, date and stock cards, location/category/status filters, sorting, and unit-aware plus/minus controls.
@@ -23,9 +25,9 @@ Visit http://127.0.0.1:5000/. For a fictional first-run inventory of 13 items us
 
 ## Hosted release
 
-This copy deliberately has no Git remote or live Vercel deployment. If publishing a new preview, create a **separate dedicated PostgreSQL database** and run schema.sql once. Never point a preview at the production Pantry database. Import into Vercel as Flask, set PANTRY_DATABASE_URL (TLS-required PostgreSQL DSN) and PANTRY_SECRET_KEY (fresh private secret of at least 32 characters). Configure the new preview independently.
+For a separate preview, create a **dedicated PostgreSQL database** and initialize it using `schema.sql`. Never point a preview at production data. For a new deployment, set `PANTRY_DATABASE_URL` and a fresh private `PANTRY_SECRET_KEY` of at least 32 characters.
 
-The schema is compatible with the original release. The cookie name is intentionally distinct from the existing live demo, so existing browser inventories do not carry over automatically. CSV export/import can transfer a selected inventory. CSV is spreadsheet-safe, not a full account backup. The hosted preview preserves browser-session isolation, not account-based authentication or cross-device sync. The 500-item check is application-level, not a global abuse/rate limit. Accounts, rate limiting, independent backups, public load testing and real hosted PostgreSQL/Vercel acceptance remain prerequisites for an unrestricted production rollout.
+For an in-place upgrade of existing Pantry, retain the production database, existing signing secret and `session` cookie name so returning browsers retain their inventory. The database schema is unchanged. Do not reset or reinitialize production data. The site provides browser-session isolation, not account-based authentication or cross-device sync. CSV export/import is spreadsheet-safe, not a full account backup. The 500-item check is application-level, not a global abuse/rate limit. Accounts, rate limiting, independent backups, public load testing and real hosted PostgreSQL/Vercel acceptance remain prerequisites for an unrestricted production rollout.
 
 ## Tests
 
@@ -48,4 +50,4 @@ The browser test creates a new fixture database and browser profile under the su
 
 ## Attribution
 
-Original Pantry application: Karam Mzayek. Pantry 2 improvements: AI-assisted by Minos, intentionally kept in a separate local repository for review. No AI-generated coding time is attributed to Karam, and no tracking or hackathon submission activity is part of this release. No credentials, real inventory, original deployment changes, or hosted publication are included.
+Original Pantry application: Karam Mzayek. Pantry 2 improvements: AI-assisted by Minos, intentionally kept in a separate local repository for review before the approved upgrade. No AI-generated coding time is attributed to Karam, and no tracking or hackathon submission activity is part of this release. No credentials or real inventory are included in this repository.
