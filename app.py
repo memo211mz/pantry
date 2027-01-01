@@ -7,6 +7,8 @@ import hmac
 import re
 import sqlite3
 import sys
+
+from pantry_features import meal_matches, stock_step, expiry_caption, safe_import_rows
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -79,7 +81,7 @@ def format_quantity(value):
     if number.is_integer():
         return str(int(number))
 
-    return f"{number:.2f}".rstrip("0").rstrip(".")
+    return f"{number:.6f}".rstrip("0").rstrip(".")
 
 
 def format_date(value):
@@ -150,7 +152,10 @@ def decorate_item(row):
         and not item["is_expired"]
         and expiry <= today + timedelta(days=14)
     )
-    item["is_low"] = item["quantity"] <= item["minimum_quantity"]
+    item["is_low"] = item["quantity"] <= item["minimum_quantity"] and item["quantity"] < 1000000
+    item["expiry_days"] = (expiry - today).days if expiry else None
+    item["expiry_caption"] = expiry_caption(item["expiry_days"])
+    item["step"] = stock_step(item["unit"])
 
     if item["is_expired"]:
         item["status"] = "expired"
@@ -165,11 +170,8 @@ def decorate_item(row):
         item["status"] = "ok"
         item["status_label"] = "In stock"
 
-    item["buy_amount"] = (
-        max(item["minimum_quantity"] * 2 - item["quantity"], 1)
-        if item["is_low"]
-        else 0
-    )
+    item["restock_target"] = min(1000000, max(item["minimum_quantity"] * 2, item["step"]))
+    item["buy_amount"] = max(0, item["restock_target"] - item["quantity"]) if item["is_low"] else 0
     return item
 
 
@@ -182,7 +184,7 @@ def all_items():
 
 def shopping_items():
     items = [item for item in all_items() if item["is_low"]]
-    return sorted(items, key=lambda item: item["name"].lower())
+    return sorted(items, key=lambda item: (item["category"].casefold(), item["name"].casefold()))
 
 
 def get_item_or_404(item_id):
@@ -272,6 +274,14 @@ def seed_demo_data():
         ("Basmati rice", "Grains", 2, "kg", 1, None, "Pantry", ""),
         ("Greek yogurt", "Dairy", 2, "pcs", 2, (today - timedelta(days=1)).isoformat(), "Fridge", "Check before using."),
         ("Rolled oats", "Grains", 700, "g", 300, (today + timedelta(days=120)).isoformat(), "Pantry", ""),
+        ("Pasta", "Grains", 150, "g", 200, (today + timedelta(days=90)).isoformat(), "Pantry", ""),
+        ("Canned tomatoes", "Canned Goods", 2, "cans", 1, (today + timedelta(days=180)).isoformat(), "Pantry", ""),
+        ("Olive oil", "Condiments", .4, "L", .2, None, "Cupboard", ""),
+        ("Eggs", "Dairy", 4, "pcs", 6, (today + timedelta(days=7)).isoformat(), "Fridge", ""),
+        ("Spinach", "Produce", 200, "g", 100, (today + timedelta(days=2)).isoformat(), "Fridge", ""),
+        ("Butter", "Dairy", 180, "g", 100, (today + timedelta(days=21)).isoformat(), "Fridge", ""),
+        ("Chickpeas", "Canned Goods", 1, "cans", 1, None, "Pantry", ""),
+        ("Lemons", "Produce", 3, "pcs", 2, (today + timedelta(days=6)).isoformat(), "Fridge", ""),
     ]
 
     database.executemany(
@@ -295,7 +305,8 @@ def create_app(test_config=None):
         SECRET_KEY=os.environ.get("PANTRY_SECRET_KEY") or (None if hosted else secrets.token_hex(32)),
         DATABASE_URL=os.environ.get("PANTRY_DATABASE_URL", ""),
         DATABASE=str(Path(app.instance_path) / "pantry.sqlite3"),
-        MAX_CONTENT_LENGTH=16384,
+        MAX_CONTENT_LENGTH=65536,
+        SESSION_COOKIE_NAME="pantry_v2_session",
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=hosted,
@@ -316,26 +327,27 @@ def create_app(test_config=None):
     @app.before_request
     def prepare_database_connection():
         g.db_path = app.config["DATABASE"]
+        if request.endpoint == "static":
+            return
         if hosted:
-            if request.endpoint == "static":
-                return
             if not session.get("owner_id"):
                 session["owner_id"] = secrets.token_urlsafe(32)
                 session.permanent = True
-            if not session.get("csrf_token"):
-                session["csrf_token"] = secrets.token_urlsafe(32)
             g.owner_id = session["owner_id"]
-            if request.method == "POST":
-                supplied = request.form.get("csrf_token", "")
-                if not hmac.compare_digest(supplied, session["csrf_token"]):
-                    abort(403)
         else:
             g.owner_id = "local"
+        if not session.get("csrf_token"):
+            session["csrf_token"] = secrets.token_urlsafe(32)
+        if request.method == "POST":
+            supplied = request.form.get("csrf_token", "")
+            if not hmac.compare_digest(supplied.encode("utf-8"), session["csrf_token"].encode("utf-8")):
+                abort(403)
 
     @app.after_request
     def protect_private_responses(response):
-        if hosted and request.endpoint != "static":
+        if request.endpoint != "static":
             response.headers["Cache-Control"] = "private, no-store"
+        response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "same-origin"
         response.headers["X-Frame-Options"] = "DENY"
@@ -371,6 +383,9 @@ def create_app(test_config=None):
         query = request.args.get("q", "").strip()
         selected_category = request.args.get("category", "").strip()
         selected_status = request.args.get("status", "").strip()
+        selected_location = request.args.get("location", "").strip()
+        selected_sort = request.args.get("sort", "name").strip()
+        locations = sorted({item["location"] for item in items})
 
         visible_items = items
         if query:
@@ -390,18 +405,21 @@ def create_app(test_config=None):
                 if item["category"].casefold() == selected_category.casefold()
             ]
 
-        if selected_status:
-            visible_items = [
-                item
-                for item in visible_items
-                if item["status"] == selected_status
-            ]
-
-        attention = [
-            item
-            for item in items
-            if item["is_low"] or item["is_expiring"] or item["is_expired"]
-        ][:6]
+        if selected_status in {"low", "expiring", "expired"}:
+            key = "is_" + selected_status
+            visible_items = [item for item in visible_items if item[key]]
+        elif selected_status == "ok":
+            visible_items = [item for item in visible_items if item["status"] == "ok"]
+        if selected_location:
+            visible_items = [item for item in visible_items if item["location"].casefold() == selected_location.casefold()]
+        if selected_sort == "expiry":
+            visible_items = sorted(visible_items, key=lambda i: (i["expiry_days"] is None, i["expiry_days"] or 0, i["name"].casefold()))
+        elif selected_sort == "quantity":
+            visible_items = sorted(visible_items, key=lambda i: (i["quantity"] > 0, not i["is_low"], i["name"].casefold()))
+        attention = sorted(
+            [item for item in items if (item["is_expiring"] or item["is_expired"]) and item["quantity"] > 0],
+            key=lambda i: i["expiry_days"]
+        )[:2]
 
         stats = {
             "total": len(items),
@@ -419,6 +437,8 @@ def create_app(test_config=None):
             query=query,
             selected_category=selected_category,
             selected_status=selected_status,
+            locations=locations, selected_location=selected_location,
+            selected_sort=selected_sort, today=date.today(),
         )
 
     @app.route("/items/new", methods=["GET", "POST"])
@@ -429,6 +449,8 @@ def create_app(test_config=None):
         if request.method == "POST":
             values, errors = validate_item(request.form)
             item = values
+            if not errors and len(all_items()) >= 500:
+                errors.append("This pantry has reached its 500-item limit.")
             if not errors:
                 get_db().execute(
                     """
@@ -464,7 +486,7 @@ def create_app(test_config=None):
 
         if request.method == "POST":
             values, errors = validate_item(request.form)
-            item = values
+            item = {**values, "id": item_id}
             if not errors:
                 get_db().execute(
                     """
@@ -505,7 +527,7 @@ def create_app(test_config=None):
             if not math.isfinite(change) or abs(change) > 1000000:
                 raise ValueError
         except (TypeError, ValueError):
-            change = 0
+            abort(400)
 
         get_db().execute(
             """
@@ -517,22 +539,35 @@ def create_app(test_config=None):
             (change, change, change, item_id, owner_id()),
         )
         get_db().commit()
-
-        return redirect(url_for("index"))
+        filters = {k: request.form.get("filter_" + k, "")[:160]
+                   for k in ("q", "category", "location", "status", "sort")
+                   if request.form.get("filter_" + k)}
+        return redirect(url_for("index", **filters))
 
     @app.post("/items/<int:item_id>/restock")
     def restock_item(item_id):
         item = get_item_or_404(item_id)
-        target = min(1000000, max(item["minimum_quantity"] * 2, 1))
-
-        get_db().execute(
-            """
-            UPDATE items
-            SET quantity = ?, updated_at = CURRENT_TIMESTAMP
-            WHERE id = ? AND owner_id = ?
-            """,
-            (target, item_id, owner_id()),
-        )
+        purchased = request.form.get("purchased")
+        if purchased is not None:
+            try:
+                amount = float(purchased)
+                if not math.isfinite(amount) or not 0 < amount <= 1000000:
+                    raise ValueError
+            except (TypeError, ValueError):
+                flash("Enter a positive quantity bought.", "error")
+                return redirect(url_for("shopping"))
+            get_db().execute(
+                """UPDATE items SET quantity = CASE WHEN quantity + ? > 1000000 THEN 1000000 ELSE quantity + ? END,
+                   updated_at = CURRENT_TIMESTAMP WHERE id = ? AND owner_id = ?""",
+                (amount, amount, item_id, owner_id()),
+            )
+        else:
+            target = item["restock_target"]
+            get_db().execute(
+                """UPDATE items SET quantity = CASE WHEN quantity < ? THEN ? ELSE quantity END,
+                   updated_at = CURRENT_TIMESTAMP WHERE id = ? AND owner_id = ?""",
+                (target, target, item_id, owner_id()),
+            )
         get_db().commit()
 
         flash(f"{item['name']} marked as restocked.", "success")
@@ -549,6 +584,72 @@ def create_app(test_config=None):
     @app.get("/shopping")
     def shopping():
         return render_template("shopping.html", items=shopping_items())
+
+    @app.get("/meals")
+    def meals():
+        return render_template("meals.html", recipes=meal_matches(all_items()))
+
+    @app.get("/use-first")
+    def use_first():
+        dated = sorted([i for i in all_items() if i["expiry_days"] is not None and i["quantity"] > 0],
+                       key=lambda i: (i["expiry_days"], i["name"].casefold()))
+        return render_template("use_first.html", past=[i for i in dated if i["is_expired"]],
+                               upcoming=[i for i in dated if not i["is_expired"]])
+
+    @app.get("/shopping.txt")
+    def shopping_text():
+        lines = ["Pantry shopping list"]
+        for item in shopping_items():
+            lines.append("- " + item["name"].replace("\n", " ").replace("\r", " ") + ": " +
+                         format_quantity(item["buy_amount"]) + " " + item["unit"])
+        return Response("\n".join(lines) + "\n", mimetype="text/plain",
+                        headers={"Content-Disposition": "attachment; filename=pantry-shopping.txt"})
+
+    @app.route("/import", methods=["GET", "POST"])
+    def import_csv():
+        errors = []
+        if request.method == "POST":
+            uploaded = request.files.get("file")
+            if not uploaded:
+                errors.append("Choose a Pantry CSV file.")
+            else:
+                try:
+                    rows = safe_import_rows(uploaded.stream.read(32769))
+                except ValueError as exc:
+                    errors.append(str(exc))
+                else:
+                    existing = all_items()
+                    seen = {(i["name"].casefold(), i["unit"], i["location"].casefold()) for i in existing}
+                    valid = []
+                    for index, row in enumerate(rows, 2):
+                        values, row_errors = validate_item(row)
+                        key = (values["name"].casefold(), values["unit"], values["location"].casefold())
+                        if key in seen:
+                            row_errors.append("Duplicate name, unit and location; edit the existing item instead.")
+                        if row_errors:
+                            errors.extend(f"Row {index}: {message}" for message in row_errors)
+                        else:
+                            seen.add(key)
+                            valid.append(values)
+                    if len(existing) + len(valid) > 500:
+                        errors.append("Import would exceed the 500-item limit.")
+                    if not errors:
+                        db = get_db()
+                        for values in valid:
+                            db.execute("""INSERT INTO items (owner_id,name,category,quantity,unit,minimum_quantity,expires_on,location,notes)
+                                VALUES (:owner_id,:name,:category,:quantity,:unit,:minimum_quantity,:expires_on,:location,:notes)""",
+                                {**values,"owner_id":owner_id()})
+                        db.commit()
+                        flash(f"Imported {len(valid)} items. Existing entries were not changed.", "success")
+                        return redirect(url_for("index"))
+        return render_template("import.html", errors=errors)
+
+    @app.errorhandler(400)
+    @app.errorhandler(403)
+    @app.errorhandler(404)
+    @app.errorhandler(413)
+    def friendly_error(error):
+        return render_template("error.html", code=error.code), error.code
 
     @app.get("/export")
     def export_csv():
@@ -605,4 +706,4 @@ if __name__ == "__main__":
             g.db_path = app.config["DATABASE"]
             seed_demo_data()
 
-    app.run(host="127.0.0.1", debug=False)
+    app.run(host="127.0.0.1", port=int(os.environ.get("PANTRY_LOCAL_PORT", "5000")), debug=False)

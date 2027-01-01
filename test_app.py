@@ -17,6 +17,9 @@ class PantryTests(unittest.TestCase):
             }
         )
         self.client = self.app.test_client()
+        self.client.get("/")
+        with self.client.session_transaction() as session:
+            self.csrf = session["csrf_token"]
 
     def tearDown(self):
         self.temporary_directory.cleanup()
@@ -30,7 +33,7 @@ class PantryTests(unittest.TestCase):
     def test_add_item_and_generate_shopping_list(self):
         response = self.client.post(
             "/items/new",
-            data={
+            data={"csrf_token":self.csrf,
                 "name": "Rolled oats",
                 "category": "Grains",
                 "quantity": "100",
@@ -54,7 +57,7 @@ class PantryTests(unittest.TestCase):
     def test_quantity_cannot_drop_below_zero(self):
         self.client.post(
             "/items/new",
-            data={
+            data={"csrf_token":self.csrf,
                 "name": "Apples",
                 "category": "Produce",
                 "quantity": "1",
@@ -72,8 +75,8 @@ class PantryTests(unittest.TestCase):
                 "SELECT id FROM items WHERE name = 'Apples'"
             ).fetchone()["id"]
 
-        self.client.post(f"/items/{item_id}/adjust", data={"change": "-5"})
-        self.client.post(f"/items/{item_id}/adjust", data={"change": "-1"})
+        self.client.post(f"/items/{item_id}/adjust", data={"csrf_token":self.csrf, "change": "-5"})
+        self.client.post(f"/items/{item_id}/adjust", data={"csrf_token":self.csrf, "change": "-1"})
 
         with self.app.app_context():
             g.db_path = self.app.config["DATABASE"]
@@ -83,6 +86,9 @@ class PantryTests(unittest.TestCase):
             ).fetchone()["quantity"]
 
         self.assertEqual(quantity, 0)
+
+    def test_local_csrf_required(self):
+        self.assertEqual(self.client.post("/items/new",data={"name":"No token"}).status_code,403)
 
     def test_csv_export(self):
         response = self.client.get("/export")

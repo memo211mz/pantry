@@ -1,76 +1,51 @@
-# Pantry 🥫
+# Pantry 2 — The Kitchen Edit
 
-**Know what you have, use it before it expires, and shop for what you actually need.**
+An independent, AI-assisted release candidate built from Karam Mzayek's original Pantry application and the verified Vercel-ready revision. It keeps the familiar Flask and SQLite/PostgreSQL architecture and adds a polished, practical daily workflow.
 
-[Open the live Pantry demo](https://pantry-murex-rho.vercel.app/)
+## What changed
 
-Pantry is a lightweight kitchen inventory web app built with Python and Flask. It brings inventory, expiration reminders, and a shopping list together in a responsive interface.
-
-## Features
-
-| Feature | What it does |
-| --- | --- |
-| Inventory | Add, edit, search, filter, and delete food items. |
-| Stock levels | Track quantities, units, storage locations, and minimum stock. |
-| Expiration tracking | Highlight expired and soon-to-expire items. |
-| Shopping list | Automatically identify low-stock items and suggested restock quantities. |
-| Quick restock | Update inventory directly from the shopping list. |
-| CSV export | Download inventory for use in a spreadsheet. |
+- **Inventory:** accessible responsive sidebar/dashboard, date and stock cards, location/category/status filters, sorting, and unit-aware plus/minus controls.
+- **Use first:** prioritize positive-stock items by their entered date; review past-date items separately. Dates aren't guarantees of food safety.
+- **Shopping:** category groups, suggested quantities, actual purchased quantity entry, printable shopping list and downloadable text.
+- **Meal ideas:** eight original, editable local recipe suggestions ranked by matching ingredient names and upcoming dates. No AI calls, web lookups, inferred food safety, or portion guarantees. Names are exact normalized aliases; verify quantities, allergies and preparation.
+- **Data portability:** formula-safe CSV export and validated, all-or-nothing CSV import (up to 50 rows, 32 KB per batch, no duplicate name/unit/location within a pantry). Existing entries are never overwritten by import.
+- **Hardening:** CSRF in local and hosted modes, owner-scoped data, no-store private responses, strict content-security policy, quantity limits, friendly error pages and explicit removal confirmation.
 
 ## Run locally
 
-Requires Python 3 and pip. Clone the repository, then run:
+Requires Python 3.12+ and the dependencies in requirements.txt.
 
-```powershell
-git clone https://github.com/memo211mz/pantry.git
-cd pantry
-py -3 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe app.py
-```
+    python -m venv .venv
+    .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+    .\.venv\Scripts\python.exe app.py
 
-Open [http://127.0.0.1:5000](http://127.0.0.1:5000). To start with sample inventory on first run, use `app.py --demo` instead.
+Visit http://127.0.0.1:5000/. For a fictional first-run inventory of 13 items use app.py --demo. Normal startup does not seed data. PANTRY_LOCAL_PORT can select another local port. The separate instance/pantry.sqlite3 is ignored by Git. Do not place your original inventory inside this clone without a backup. Local mode is for a trusted single-user computer, bound to loopback; Flask's development server is not a production server.
 
-Local data is stored in `instance/pantry.sqlite3` and is not committed to Git. The local app is intended for a single user on a trusted computer.
+## Hosted release
 
-## Deploy with Vercel
+This copy deliberately has no Git remote or live Vercel deployment. If publishing a new preview, create a **separate dedicated PostgreSQL database** and run schema.sql once. Never point a preview at the production Pantry database. Import into Vercel as Flask, set PANTRY_DATABASE_URL (TLS-required PostgreSQL DSN) and PANTRY_SECRET_KEY (fresh private secret of at least 32 characters). Configure the new preview independently.
 
-The source supports an optional hosted PostgreSQL mode. The live Pantry demo is deployed with Neon PostgreSQL and was tested using fictional items. Follow these steps for your own deployment.
+The schema is compatible with the original release. The cookie name is intentionally distinct from the existing live demo, so existing browser inventories do not carry over automatically. CSV export/import can transfer a selected inventory. CSV is spreadsheet-safe, not a full account backup. The hosted preview preserves browser-session isolation, not account-based authentication or cross-device sync. The 500-item check is application-level, not a global abuse/rate limit. Accounts, rate limiting, independent backups, public load testing and real hosted PostgreSQL/Vercel acceptance remain prerequisites for an unrestricted production rollout.
 
-1. Create a dedicated PostgreSQL database and execute [schema.sql](schema.sql) against it.
-2. Import this repository into Vercel using its Flask framework support. The application entry point is `app.py`.
-3. Set the following private environment variables in the Vercel project:
+## Tests
 
-   | Variable | Value |
-   | --- | --- |
-   | `PANTRY_DATABASE_URL` | Your PostgreSQL connection URL (TLS required). |
-   | `PANTRY_SECRET_KEY` | A fresh random signing secret, at least 32 characters. |
+    .\.venv\Scripts\python.exe -m unittest -v
 
-4. Deploy a preview and verify adding, editing, restocking, exporting, and deleting a fictional item. Check that a second browser cannot access the first browser's inventory.
-5. Publish only after those database and deployment checks pass.
+Optional genuine Chromium acceptance, with Node 22+ and installed Chrome:
 
-Hosted mode refuses to use local SQLite as a fallback. The hosted demo separates inventories with signed browser cookies and protects form submissions against cross-site request forgery. It does not yet include account-based cross-device sync, abuse controls, or production backups. Clearing cookies or switching browsers starts a new inventory; do not enter sensitive information into the demo.
+    node test_browser.mjs .\.venv\Scripts\python.exe .\qa-output
+
+The browser test creates a new fixture database and browser profile under the supplied QA directory, binds to port 41981 on loopback, runs real page and form interactions, captures screenshots, checks 360/390/768/1024/1440 widths across six pages and stops its own workers. Use a fresh QA directory; do not supply private data. The third optional argument is a Chromium executable path. Browser emulation is not a physical-device or full accessibility audit. Source-only QA results and release review are separate from any production activation.
 
 ## Project structure
 
-```text
-app.py            Flask routes, inventory logic, and database access
-templates/        HTML pages rendered with Jinja
-static/style.css  Responsive interface styling
-schema.sql        PostgreSQL schema for hosted mode
-requirements.txt  Python dependencies
-test_app.py       Local application tests
-test_hosted.py    Hosted session-isolation tests
-```
+- app.py — Flask routes, storage and access control
+- pantry_features.py — deterministic meal matching, date and stock helpers, CSV validation
+- templates/ and static/ — responsive server-rendered interface
+- schema.sql — PostgreSQL database schema
+- test_app.py, test_hosted.py, test_features.py — application and regression tests
+- test_browser.mjs — real Chromium acceptance
 
-## Testing
+## Attribution
 
-```powershell
-.\.venv\Scripts\python.exe -m unittest -v
-```
-
-Seven local tests passed, including the Neon pooled-connection regression test. Live Vercel and Neon acceptance checks passed for adding, editing, restocking, exporting, deleting, CSRF protection, and cross-session isolation. The fictional QA item was removed after testing.
-
-## Development
-
-The original Pantry application is the project's foundation. Repository setup, hosting preparation, and this README update were completed with AI assistance. No local inventory data, credentials, or tracking records are included in the repository.
+Original Pantry application: Karam Mzayek. Pantry 2 improvements: AI-assisted by Minos, intentionally kept in a separate local repository for review. No AI-generated coding time is attributed to Karam, and no tracking or hackathon submission activity is part of this release. No credentials, real inventory, original deployment changes, or hosted publication are included.
