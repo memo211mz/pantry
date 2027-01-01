@@ -1,71 +1,74 @@
-# Pantry
+# Pantry 🥫
 
-A small, local-first kitchen inventory application built with Flask and
-SQLite. It tracks quantities and expiration dates, highlights food that
-needs attention, and turns low-stock items into a shopping list.
+**Know what you have, use it before it expires, and shop for what you actually need.**
+
+Pantry is a lightweight kitchen inventory web app built with Python and Flask. It brings inventory, expiration reminders, and a shopping list together in a responsive interface.
 
 ## Features
 
-- Inventory dashboard with search and filtering
-- Adjustable quantities and configurable low-stock thresholds
-- Expired and expiring-soon indicators
-- Automatic shopping list with suggested purchase amounts
-- One-click restocking
-- CSV export for spreadsheets
-- Responsive interface
-- Local SQLite storage with no account required
+| Feature | What it does |
+| --- | --- |
+| Inventory | Add, edit, search, filter, and delete food items. |
+| Stock levels | Track quantities, units, storage locations, and minimum stock. |
+| Expiration tracking | Highlight expired and soon-to-expire items. |
+| Shopping list | Automatically identify low-stock items and suggested restock quantities. |
+| Quick restock | Update inventory directly from the shopping list. |
+| CSV export | Download inventory for use in a spreadsheet. |
 
-## Setup
+## Run locally
 
-Create and install into a virtual environment:
+Requires Python 3 and pip. Clone the repository, then run:
 
-    py -3 -m venv .venv
-    .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```powershell
+git clone https://github.com/memo211mz/pantry.git
+cd pantry
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe app.py
+```
 
-Start with an empty inventory:
+Open [http://127.0.0.1:5000](http://127.0.0.1:5000). To start with sample inventory on first run, use `app.py --demo` instead.
 
-    .\.venv\Scripts\python.exe app.py
+Local data is stored in `instance/pantry.sqlite3` and is not committed to Git. The local app is intended for a single user on a trusted computer.
 
-Or add demonstration items on the first run:
+## Deploy with Vercel
 
-    .\.venv\Scripts\python.exe app.py --demo
+The source supports an optional hosted PostgreSQL mode. A live deployment is **not yet verified**; the database and environment configuration must be completed first.
 
-Open http://127.0.0.1:5000 in a browser.
+1. Create a dedicated PostgreSQL database and execute [schema.sql](schema.sql) against it.
+2. Import this repository into Vercel using its Flask framework support. The application entry point is `app.py`.
+3. Set the following private environment variables in the Vercel project:
 
-The database is created automatically at `instance/pantry.sqlite3`.
+   | Variable | Value |
+   | --- | --- |
+   | `PANTRY_DATABASE_URL` | Your PostgreSQL connection URL (TLS required). |
+   | `PANTRY_SECRET_KEY` | A fresh random signing secret, at least 32 characters. |
 
-## Tests
+4. Deploy a preview and verify adding, editing, restocking, exporting, and deleting a fictional item. Check that a second browser cannot access the first browser's inventory.
+5. Publish only after those database and deployment checks pass.
 
-    .\.venv\Scripts\python.exe -m unittest -v
+Hosted mode refuses to use local SQLite as a fallback. The hosted demo separates inventories with signed browser cookies and protects form submissions against cross-site request forgery. It does not yet include account-based cross-device sync, abuse controls, or production backups. Clearing cookies or switching browsers starts a new inventory; do not enter sensitive information into the demo.
 
-## Notes
+## Project structure
 
-Pantry is intended for one person running the application locally. It does
-not include authentication, so it should not be exposed directly to the
-public internet without adding appropriate security controls.
+```text
+app.py            Flask routes, inventory logic, and database access
+templates/        HTML pages rendered with Jinja
+static/style.css  Responsive interface styling
+schema.sql        PostgreSQL schema for hosted mode
+requirements.txt  Python dependencies
+test_app.py       Local application tests
+test_hosted.py    Hosted session-isolation tests
+```
 
-## Hosted mode (AI-assisted deployment preparation)
+## Testing
 
-This update was prepared with AI assistance. The original local app and its
-database are not part of the hosted deployment. The hosted version uses
-an anonymous signed browser session, not an identity account; separate browsers
-have separate inventories, and clearing cookies loses access to that inventory.
-Do not expose the old local app or use real personal data in a public demo.
+```powershell
+.\.venv\Scripts\python.exe -m unittest -v
+```
 
-1. Create a new dedicated PostgreSQL database using an eligible owner-managed
-   account. Run the supplied schema.sql against that empty database.
-2. Import this reviewed source into a Vercel project. Set
-   PANTRY_DATABASE_URL to the provider's TLS-required connection URL and
-   PANTRY_SECRET_KEY to a fresh random secret (at least 32 characters). Store
-   both as private environment variables, never in Git. The Flask entrypoint
-   is app.py. Hosted mode refuses to fall back to local SQLite.
-3. Verify a preview first: create a fictional item, reload, edit, restock,
-   export, and delete it. Verify a second browser cannot access the first
-   browser's records. Confirm the deployment has no local database.
-4. Only after provider configuration and deployment verification, decide whether
-   to make the demo publicly accessible. An anonymous demo is not a substitute
-   for authenticated multi-device accounts, abuse controls, or backups.
+Six local tests passed during hosting preparation, covering the item form, inventory operations, and browser-session isolation. Real PostgreSQL and Vercel acceptance testing remain pending.
 
-Local use remains supported. Tests run without contacting any hosted service.
-The SQL schema and hosted database integration still require a real Postgres
-acceptance test before declaring production readiness.
+## Development
+
+The original Pantry application is the project's foundation. Repository setup, hosting preparation, and this README update were completed with AI assistance. No local inventory data, credentials, or tracking records are included in the repository.
