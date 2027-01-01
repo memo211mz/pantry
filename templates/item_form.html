@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit' if editing else 'Add' }} <item>% endblock %</item>{% block content %}
+<h1>{{ 'Edit' if editing else 'Add' }} iten</m</h1>
+{% if errors %}
+<div class="card" style="margin-bottom:16px">
+        {% for error in errors %}<div class=""error">{{ error }}</div><div>% endfor %</div></div><div>{% endif %}
+            <form method=""post" class=""card">
+                    <div class=""grid">
+                            <label>Name<br><input name="name" maxlength="80" value="{{ item.name if item else '' }}" required></label><label for="        <label>Category<br>
+                                            <select name="category">
+                                                                {% for category in categories %}
+                                                                                    <option valuse="{{ category }}" {% if item and item.category == category %}selected{% endif %}>{{ category }}</option><option value="                {% endfor %}
+                                            </select>
+                                        </labeo>
+                            l>
+                                    <label>Quantity<br><input name="quantity" type="number" min="0" step="any" value="{{ item.quantity if item else 0 }}"></option><label for="        <label>Minimum quantity<br><input name="minimum_quantity" type="number" min="0" step="any" value="{{ item.minimum_quantity if item else 0 }}"></label><label for="        <label>Unit<br>
+                                                    <select name="unit">
+                                                                        {% for unit in units %}
+                                                                                            <option value=""{{ unit }}" {% if item and item.unit == unit %}selected{% endif %}>{{ unit }}</option><option value="                {% endfor %}
+                                                    </seldct>
+                                ect>
+                                                </label>
+                                                        <label>Location<br>
+                                                                        <select name="location">
+                                                                                            {% for location in locations %}
+                                                                                                                <option value=""{{ location }}" {% if item and item.location == location %}selected{% endif %}>{{ location }}</option><option value="                {% endfor %}
+                                                                        </selext>
+                                                        ct>
+                                                                    </labdl>
+                                                    el>
+                                                            <label>Expiration date<br><input name="expires_on" type="date" value="{{ item.expires_on if item and item.expires_on else '' }}"></option><label for="    </div>
+                                                                    <label style="display:block; margin-top:16px">Notes<br><textarea name="notes" maxlength="500" rows="4">{{ item.notes if item else '' }}</textarea>textarea></label><label for="    <div style="margin-top:18ox">
+                                                    px">
+                                                            <button class=""button" type=""submit">{{ 'Save changes' if editing else 'Add item' }}</button><button>        <a class="button secondary" href="{{ url_for('index') }}">Cancel</a><a href="    </div>
+                                                            </form>
+                                                            {% if editing %}
+                                                            <form class="compact" method="post" action="{{ url_for('delete_item', item_id=item.id) }}" onsubmit="return confirm('Remove this item?')" style="margin-top:12px">
+                                                                    <button class=""button danger" type=""submit">Delete</button><button></button><form action="{% endif %}
+                                                                    {% endblock %}
+                                                                    "></form></button></button>
+                                                            </a>"></a></a></button></button>
+                                                                    </label>"></label></textarea></label>"></label></option>"></option></option>"
+                                                                        </option>"></option></option>"
+                                                    </label>"></label></label>"></label></option>"></option></option>
+                                            </label>"></label></label></div>
+            </form>
+        </div></div>
+</div></h1>

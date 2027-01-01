@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}Pantry{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <nav>
+        <strong>My Pantry</strong>
+        <a href="{{ url_for('index') }}">Inventory</a>
+        <a href="{{ url_for('shopping') }}">Shopping{% if low_count %} ({{ low_count }}){% endif %}</a>
+        <a href="{{ url_for('add_item') }}">Add item</a>
+        <a href="{{ url_for('export_csv') }}">Export</a>
+    </nav>
+    <main>
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% for category, message in messages %}
+                <div class="flash {{ category }}">{{ message }}</div>
+            {% endfor %}
+        {% endwith %}
+        {% block content %}{% endblock %}
+    </main>
+</body>
+</html>

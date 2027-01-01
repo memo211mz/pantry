@@ -1,0 +1,13 @@
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+instance/
+*.sqlite*
+*.db
+.env
+.env.*
+.vscode/
+.wakatime*
+*.log
+.pytest_cache/
