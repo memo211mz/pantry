@@ -1,6 +1,10 @@
 import csv
 import io
 import math
+import os
+import secrets
+import hmac
+import re
 import sqlite3
 import sys
 from datetime import date, timedelta
@@ -15,6 +19,8 @@ from flask import (
     redirect,
     render_template,
     request,
+    session,
+    current_app,
     url_for,
 )
 
@@ -39,6 +45,7 @@ LOCATIONS = ["Pantry", "Fridge", "Freezer", "Cupboard", "Other"]
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS items (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_id TEXT NOT NULL DEFAULT 'local',
     name TEXT NOT NULL,
     category TEXT NOT NULL DEFAULT 'Other',
     quantity REAL NOT NULL DEFAULT 0 CHECK (quantity >= 0),
@@ -80,11 +87,44 @@ def format_date(value):
     return parsed.strftime("%d %b %Y") if parsed else "No date"
 
 
+class PostgresConnection:
+    """Keep parameter binding in the database driver, never interpolate input."""
+    def __init__(self, dsn):
+        import psycopg
+        from psycopg.rows import dict_row
+        self.connection = psycopg.connect(
+            dsn, row_factory=dict_row, connect_timeout=5, sslmode="require",
+            options="-c statement_timeout=5000"
+        )
+
+    def execute(self, sql, params=()):
+        if isinstance(params, dict):
+            sql = re.sub(r":([A-Za-z_][A-Za-z_0-9]*)", r"%(\1)s", sql)
+        else:
+            sql = sql.replace("?", "%s")
+        return self.connection.execute(sql, params)
+
+    def commit(self):
+        self.connection.commit()
+
+    def close(self):
+        self.connection.close()
+
+
 def get_db():
     if "db" not in g:
-        g.db = sqlite3.connect(g.get("database_path") or g.db_path)
-        g.db.row_factory = sqlite3.Row
+        dsn = current_app.config["DATABASE_URL"]
+        if dsn:
+            g.db = PostgresConnection(dsn)
+        else:
+            g.db = sqlite3.connect(g.get("database_path") or g.db_path)
+            g.db.row_factory = sqlite3.Row
     return g.db
+
+
+def owner_id():
+    return g.get("owner_id", "local")
+
 
 
 def close_db(_error=None):
@@ -129,7 +169,7 @@ def decorate_item(row):
 
 def all_items():
     rows = get_db().execute(
-        "SELECT * FROM items ORDER BY name COLLATE NOCASE"
+        "SELECT * FROM items WHERE owner_id = ? ORDER BY lower(name)", (owner_id(),)
     ).fetchall()
     return [decorate_item(row) for row in rows]
 
@@ -141,8 +181,8 @@ def shopping_items():
 
 def get_item_or_404(item_id):
     row = get_db().execute(
-        "SELECT * FROM items WHERE id = ?",
-        (item_id,),
+        "SELECT * FROM items WHERE id = ? AND owner_id = ?",
+        (item_id, owner_id()),
     ).fetchone()
 
     if row is None:
@@ -183,17 +223,17 @@ def validate_item(form):
 
     try:
         quantity = float(form.get("quantity", "0"))
-        if not math.isfinite(quantity) or quantity < 0:
+        if not math.isfinite(quantity) or not 0 <= quantity <= 1000000:
             raise ValueError
     except (TypeError, ValueError):
-        errors.append("Quantity must be a positive number or zero.")
+        errors.append("Quantity must be between 0 and 1,000,000.")
 
     try:
         minimum_quantity = float(form.get("minimum_quantity", "0"))
-        if not math.isfinite(minimum_quantity) or minimum_quantity < 0:
+        if not math.isfinite(minimum_quantity) or not 0 <= minimum_quantity <= 1000000:
             raise ValueError
     except (TypeError, ValueError):
-        errors.append("Minimum quantity must be a positive number or zero.")
+        errors.append("Minimum quantity must be between 0 and 1,000,000.")
 
     if expires_on and parse_date(expires_on) is None:
         errors.append("Enter a valid expiration date.")
@@ -243,32 +283,79 @@ def seed_demo_data():
 
 def create_app(test_config=None):
     app = Flask(__name__)
+    hosted = os.environ.get("VERCEL") == "1" or bool(os.environ.get("PANTRY_DATABASE_URL"))
     app.config.from_mapping(
-        SECRET_KEY="pantry-demo",
+        HOSTED=hosted,
+        SECRET_KEY=os.environ.get("PANTRY_SECRET_KEY") or (None if hosted else secrets.token_hex(32)),
+        DATABASE_URL=os.environ.get("PANTRY_DATABASE_URL", ""),
         DATABASE=str(Path(app.instance_path) / "pantry.sqlite3"),
+        MAX_CONTENT_LENGTH=16384,
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_SECURE=hosted,
+        PERMANENT_SESSION_LIFETIME=timedelta(days=30),
     )
     if test_config:
         app.config.update(test_config)
-
-    Path(app.instance_path).mkdir(parents=True, exist_ok=True)
-    Path(app.config["DATABASE"]).parent.mkdir(parents=True, exist_ok=True)
+    hosted = app.config["HOSTED"]
+    if hosted and not app.testing:
+        dsn = app.config["DATABASE_URL"]
+        if not dsn.startswith(("postgresql://", "postgres://")):
+            raise RuntimeError("Hosted Pantry requires PANTRY_DATABASE_URL.")
+        if len(app.config["SECRET_KEY"] or "") < 32:
+            raise RuntimeError("Hosted Pantry requires a private PANTRY_SECRET_KEY of at least 32 characters.")
+    if not app.config["DATABASE_URL"]:
+        Path(app.config["DATABASE"]).parent.mkdir(parents=True, exist_ok=True)
 
     @app.before_request
     def prepare_database_connection():
         g.db_path = app.config["DATABASE"]
+        if hosted:
+            if request.endpoint == "static":
+                return
+            if not session.get("owner_id"):
+                session["owner_id"] = secrets.token_urlsafe(32)
+                session.permanent = True
+            if not session.get("csrf_token"):
+                session["csrf_token"] = secrets.token_urlsafe(32)
+            g.owner_id = session["owner_id"]
+            if request.method == "POST":
+                supplied = request.form.get("csrf_token", "")
+                if not hmac.compare_digest(supplied, session["csrf_token"]):
+                    abort(403)
+        else:
+            g.owner_id = "local"
+
+    @app.after_request
+    def protect_private_responses(response):
+        if hosted and request.endpoint != "static":
+            response.headers["Cache-Control"] = "private, no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "same-origin"
+        response.headers["X-Frame-Options"] = "DENY"
+        return response
 
     app.teardown_appcontext(close_db)
     app.jinja_env.filters["quantity"] = format_quantity
     app.jinja_env.filters["short_date"] = format_date
 
-    with app.app_context():
-        g.db_path = app.config["DATABASE"]
-        get_db().executescript(SCHEMA)
-        get_db().commit()
+    # A hosted function never creates or writes a local database at import.
+    # Initialize hosted Postgres once using schema.sql before deployment.
+    if not app.config["DATABASE_URL"]:
+        with app.app_context():
+            g.db_path = app.config["DATABASE"]
+            db = get_db()
+            db.executescript(SCHEMA)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(items)")}
+            if "owner_id" not in columns:
+                db.execute("ALTER TABLE items ADD COLUMN owner_id TEXT NOT NULL DEFAULT 'local'")
+            db.execute("CREATE INDEX IF NOT EXISTS items_owner_idx ON items(owner_id)")
+            db.commit()
 
     @app.context_processor
     def shared_template_values():
-        return {"low_count": len(shopping_items())}
+        return {"low_count": len(shopping_items()), "hosted": hosted,
+                "csrf_token": session.get("csrf_token", "")}
 
     @app.get("/")
     def index():
@@ -340,15 +427,15 @@ def create_app(test_config=None):
                 get_db().execute(
                     """
                     INSERT INTO items (
-                        name, category, quantity, unit, minimum_quantity,
+                        owner_id, name, category, quantity, unit, minimum_quantity,
                         expires_on, location, notes
                     )
                     VALUES (
-                        :name, :category, :quantity, :unit, :minimum_quantity,
+                        :owner_id, :name, :category, :quantity, :unit, :minimum_quantity,
                         :expires_on, :location, :notes
                     )
                     """,
-                    values,
+                    {**values, "owner_id": owner_id()},
                 )
                 get_db().commit()
                 flash(f"{values['name']} added to your inventory.", "success")
@@ -385,9 +472,9 @@ def create_app(test_config=None):
                         location = :location,
                         notes = :notes,
                         updated_at = CURRENT_TIMESTAMP
-                    WHERE id = :id
+                    WHERE id = :id AND owner_id = :owner_id
                     """,
-                    {**values, "id": item_id},
+                    {**values, "id": item_id, "owner_id": owner_id()},
                 )
                 get_db().commit()
                 flash(f"{values['name']} updated.", "success")
@@ -409,36 +496,36 @@ def create_app(test_config=None):
 
         try:
             change = float(request.form.get("change", "0"))
-            if not math.isfinite(change):
+            if not math.isfinite(change) or abs(change) > 1000000:
                 raise ValueError
         except (TypeError, ValueError):
             change = 0
 
-        new_quantity = max(0, item["quantity"] + change)
         get_db().execute(
             """
             UPDATE items
-            SET quantity = ?, updated_at = CURRENT_TIMESTAMP
-            WHERE id = ?
+            SET quantity = CASE WHEN quantity + ? < 0 THEN 0 WHEN quantity + ? > 1000000 THEN 1000000 ELSE quantity + ? END,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = ? AND owner_id = ?
             """,
-            (new_quantity, item_id),
+            (change, change, change, item_id, owner_id()),
         )
         get_db().commit()
 
-        return redirect(request.referrer or url_for("index"))
+        return redirect(url_for("index"))
 
     @app.post("/items/<int:item_id>/restock")
     def restock_item(item_id):
         item = get_item_or_404(item_id)
-        target = max(item["minimum_quantity"] * 2, 1)
+        target = min(1000000, max(item["minimum_quantity"] * 2, 1))
 
         get_db().execute(
             """
             UPDATE items
             SET quantity = ?, updated_at = CURRENT_TIMESTAMP
-            WHERE id = ?
+            WHERE id = ? AND owner_id = ?
             """,
-            (target, item_id),
+            (target, item_id, owner_id()),
         )
         get_db().commit()
 
@@ -448,7 +535,7 @@ def create_app(test_config=None):
     @app.post("/items/<int:item_id>/delete")
     def delete_item(item_id):
         item = get_item_or_404(item_id)
-        get_db().execute("DELETE FROM items WHERE id = ?", (item_id,))
+        get_db().execute("DELETE FROM items WHERE id = ? AND owner_id = ?", (item_id, owner_id()))
         get_db().commit()
         flash(f"{item['name']} removed.", "success")
         return redirect(url_for("index"))
@@ -474,17 +561,22 @@ def create_app(test_config=None):
             ]
         )
 
+        def safe_cell(value):
+            if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
+                return "'" + value
+            return value
+
         for item in all_items():
             writer.writerow(
                 [
-                    item["name"],
-                    item["category"],
+                    safe_cell(item["name"]),
+                    safe_cell(item["category"]),
                     item["quantity"],
                     item["unit"],
                     item["minimum_quantity"],
                     item["expires_on"] or "",
-                    item["location"],
-                    item["notes"],
+                    safe_cell(item["location"]),
+                    safe_cell(item["notes"]),
                 ]
             )
 
@@ -502,9 +594,9 @@ app = create_app()
 
 
 if __name__ == "__main__":
-    if "--demo" in sys.argv:
+    if "--demo" in sys.argv and not app.config["HOSTED"]:
         with app.app_context():
             g.db_path = app.config["DATABASE"]
             seed_demo_data()
 
-    app.run(debug=True)
+    app.run(host="127.0.0.1", debug=False)

@@ -32,7 +32,7 @@ Or add demonstration items on the first run:
 
 Open http://127.0.0.1:5000 in a browser.
 
-The database is created automatically at `instance/pantry.db`.
+The database is created automatically at `instance/pantry.sqlite3`.
 
 ## Tests
 
@@ -43,3 +43,29 @@ The database is created automatically at `instance/pantry.db`.
 Pantry is intended for one person running the application locally. It does
 not include authentication, so it should not be exposed directly to the
 public internet without adding appropriate security controls.
+
+## Hosted mode (AI-assisted deployment preparation)
+
+This update was prepared with AI assistance. The original local app and its
+database are not part of the hosted deployment. The hosted version uses
+an anonymous signed browser session, not an identity account; separate browsers
+have separate inventories, and clearing cookies loses access to that inventory.
+Do not expose the old local app or use real personal data in a public demo.
+
+1. Create a new dedicated PostgreSQL database using an eligible owner-managed
+   account. Run the supplied schema.sql against that empty database.
+2. Import this reviewed source into a Vercel project. Set
+   PANTRY_DATABASE_URL to the provider's TLS-required connection URL and
+   PANTRY_SECRET_KEY to a fresh random secret (at least 32 characters). Store
+   both as private environment variables, never in Git. The Flask entrypoint
+   is app.py. Hosted mode refuses to fall back to local SQLite.
+3. Verify a preview first: create a fictional item, reload, edit, restock,
+   export, and delete it. Verify a second browser cannot access the first
+   browser's records. Confirm the deployment has no local database.
+4. Only after provider configuration and deployment verification, decide whether
+   to make the demo publicly accessible. An anonymous demo is not a substitute
+   for authenticated multi-device accounts, abuse controls, or backups.
+
+Local use remains supported. Tests run without contacting any hosted service.
+The SQL schema and hosted database integration still require a real Postgres
+acceptance test before declaring production readiness.

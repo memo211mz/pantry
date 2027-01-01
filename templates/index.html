@@ -38,6 +38,7 @@
             <td>{{ item.status_label }}</td>
             <td>
                 <form class="compact" method="post" action="{{ url_for('adjust_quantity', item_id=item.id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                     <input type="hidden" name="change" value="-1">
                     <button class="button secondary" type="submit">-1</button>
                 </form>

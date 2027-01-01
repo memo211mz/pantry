@@ -15,6 +15,7 @@
         <a href="{{ url_for('export_csv') }}">Export</a>
     </nav>
     <main>
+        {% if hosted %}<p class="card">Your inventory is private to this browser session. Clearing cookies or switching browsers starts a new pantry. Do not enter sensitive information.</p>{% endif %}
         {% with messages = get_flashed_messages(with_categories=true) %}
             {% for category, message in messages %}
                 <div class="flash {{ category }}">{{ message }}</div>

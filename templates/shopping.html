@@ -12,6 +12,7 @@
             <td>{{ item.location }}</td>
             <td>
                 <form class="compact" method="post" action="{{ url_for('restock_item', item_id=item.id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                     <button class="button" type="submit">Mark restocked</button>
                 </form>
             </td>
